@@ -52,7 +52,9 @@ Each execution gets a unique filename such as `comfy-rife-<uuid>-images.tensor`.
 
 With cleanup enabled, an owner object is attached to the PyTorch storage. The backing file is removed only after the mapped storage is no longer referenced, so downstream nodes can continue reading the output. This is intentionally later than the end of the node's `execute()` method.
 
-With cleanup disabled, the file remains on disk after the tensor is released. Use this for debugging only; the user is responsible for deleting retained files. A hard process termination can prevent automatic cleanup. On Windows, file deletion can also fail if another process or stale view still holds the mapping open.
+With cleanup disabled, the file remains on disk after the tensor is released. Use this for debugging only; the user is responsible for deleting retained files. A hard process termination can prevent automatic cleanup.
+
+On Windows the operating system briefly keeps the backing mapping open after the last tensor reference dies, so a deletion attempt at release time can fail with a sharing violation. Removal is therefore retried in the background (after 1, 5 and 30 seconds). If every attempt fails — for example while another process still holds the file — the file is left behind and `Cleanup RIFE Temp Tensors` removes it on the next run.
 
 ## Safety and compatibility notes
 

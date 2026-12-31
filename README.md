@@ -2,7 +2,7 @@
 
 **Author:** `j0hnth3revel4t0r`  
 **Pack / Registry ID:** `j0hnth3revel4t0r-nodes`  
-**Version:** `1.2.0`
+**Version:** `1.2.1`
 
 An expandable ComfyUI custom-node pack with utilities for large RIFE frame-interpolation workflows.
 
@@ -137,6 +137,7 @@ The output file is temporary while its tensor is in use. Do not manually move or
 - Videos whose frame-count metadata is inaccurate (particularly some variable-frame-rate or damaged files) may fail the exact frame-count validation rather than silently returning a truncated output.
 - The output is disk-backed, but downstream nodes can still allocate RAM copies. The component/alpha fallback also materializes the input image tensor.
 - If a process is terminated abruptly, cleanup cannot run. `Cleanup RIFE Temp Tensors` removes stale default-temp files; retained/custom-path files can be removed manually.
+- On Windows the OS briefly keeps a released mapping open, so file removal is retried in the background (after 1, 5 and 30 seconds); if every attempt fails, `Cleanup RIFE Temp Tensors` removes the stale file on the next run.
 
 See `docs/rife-diskbacked-interpolation.md` for output sizing, storage lifetime and safety notes.
 

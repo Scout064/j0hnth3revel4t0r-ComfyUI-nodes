@@ -11,6 +11,7 @@ import logging
 import math
 import shutil
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Iterable
@@ -20,6 +21,54 @@ import torch
 _LOGGER = logging.getLogger("j0hnth3revel4t0r-nodes.video.rife")
 _FILE_PREFIX = "comfy-rife-"
 _FILE_SUFFIX = ".tensor"
+# Windows keeps the mapping of a released tensor briefly open after the last
+# Python reference dies, so removal can fail at __del__ time and must be
+# retried. Antivirus scanners holding temp files are covered by the same
+# backoff.
+_UNLINK_RETRY_DELAYS = (1.0, 5.0, 30.0)
+
+
+def _unlink_with_retries(path: Path, attempt: int = 0) -> None:
+    """Remove a released tensor file, retrying while the OS blocks deletion.
+
+    Runs from ``__del__`` and timer threads: it never raises and never
+    blocks. When every attempt fails, the file is left behind for the
+    Cleanup RIFE Temp Tensors node instead of being force-removed while a
+    mapping may still be in use.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        if attempt < len(_UNLINK_RETRY_DELAYS):
+            delay = _UNLINK_RETRY_DELAYS[attempt]
+            try:
+                timer = threading.Timer(delay, _unlink_with_retries, args=(path, attempt + 1))
+                timer.daemon = True
+                timer.start()
+            except (OSError, RuntimeError):
+                # Thread creation can fail during interpreter shutdown.
+                _LOGGER.warning(
+                    "Could not schedule cleanup of RIFE tensor file %s (%s); "
+                    "use Cleanup RIFE Temp Tensors to remove it.",
+                    path,
+                    error,
+                )
+            else:
+                _LOGGER.debug(
+                    "RIFE tensor file %s is not removable yet (%s); retrying in %.0fs",
+                    path,
+                    error,
+                    delay,
+                )
+        else:
+            _LOGGER.warning(
+                "Could not remove released RIFE tensor file %s after retries (%s); "
+                "use Cleanup RIFE Temp Tensors to remove it.",
+                path,
+                error,
+            )
+        return
+    _LOGGER.debug("Removed disk-backed RIFE tensor file: %s", path)
 
 
 class _DiskFileOwner:
@@ -34,18 +83,10 @@ class _DiskFileOwner:
     def __del__(self):
         if not self.delete_on_release:
             return
-        try:
-            self.path.unlink(missing_ok=True)
-            _LOGGER.debug("Removed disk-backed RIFE tensor: %s", self.path)
-        except OSError:
-            # On Windows the OS can briefly retain a mapping while PyTorch tears
-            # down the final storage wrapper. Leave it for explicit stale-file
-            # cleanup rather than risking deletion of a file still in use.
-            _LOGGER.warning(
-                "Could not remove released RIFE tensor file (it may still be mapped): %s",
-                self.path,
-                exc_info=True,
-            )
+        # Windows closes the backing mapping only after this teardown, so a
+        # synchronous unlink can fail with a sharing violation; the retry
+        # helper then removes the file moments later.
+        _unlink_with_retries(self.path)
 
 
 def _get_offload_directory(user_path: str | None) -> Path:
@@ -121,10 +162,9 @@ def allocate_output_tensor(
         )
         return mapped
     except BaseException:
-        try:
-            file_path.unlink(missing_ok=True)
-        except OSError:
-            _LOGGER.warning("Could not remove failed RIFE allocation: %s", file_path)
+        # The mapping may still be open while the exception unwinds; the
+        # retry helper removes the file once the OS releases it.
+        _unlink_with_retries(file_path)
         raise
 
 

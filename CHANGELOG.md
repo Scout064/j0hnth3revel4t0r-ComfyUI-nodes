@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 - 2026-12-31
+
+- Fixed `Cleanup After` on Windows: the backing file is now removed with background retries (after 1, 5 and 30 seconds) instead of failing once with `PermissionError` while the OS still holds the released mapping open, which previously left the file behind.
+- Removal warnings no longer dump a traceback; they name the file, the OS error and the `Cleanup RIFE Temp Tensors` remedy, and only appear after all retries fail.
+- Allocation-failure cleanup uses the same retry path.
+- Added unit tests for the retry behavior (immediate removal, transient-denial retry, permanent-denial warning).
+
 ## 1.2.0 - 2026-12-31
 
 - Added a Chunk Size setting to RIFE DiskBacked Interpolation (IMAGE) and RIFE DiskBacked Video Interpolation (VIDEO).
