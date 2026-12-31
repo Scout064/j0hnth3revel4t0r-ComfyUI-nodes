@@ -8,3 +8,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.py[cod]
+# Development-only files: the Registry package ships runtime code only.
+# The security prescan flags test-suite patterns (sys.modules fakes,
+# monkeypatching) that never execute in ComfyUI.
+tests/
