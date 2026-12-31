@@ -2,7 +2,7 @@
 
 **Author:** `j0hnth3revel4t0r`  
 **Pack / Registry ID:** `j0hnth3revel4t0r-nodes`  
-**Version:** `1.2.1`
+**Version:** `1.2.2`
 
 An expandable ComfyUI custom-node pack with utilities for large RIFE frame-interpolation workflows.
 

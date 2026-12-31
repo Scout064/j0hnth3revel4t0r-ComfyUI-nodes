@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2 - 2026-12-31
+
+- Registry packaging fix, no functional changes: `tests/` are excluded from the published package via `.comfyignore`, so the automated security prescan no longer sees test-suite patterns (`sys.modules` module fakes, monkeypatching) that never execute in ComfyUI. The unit tests remain in the repository.
+- The runtime node code contains no scan-rule matches; this version is functionally identical to 1.2.1, which was verified on a live Windows ComfyUI installation.
+- Node tooltips and the VIDEO node description were reworded into separate sentences (no semicolons in schema strings).
+- Supersedes Registry releases 1.1.0–1.2.1, which remain published and may keep showing the automated scan's pending/flagged status (registry versions are immutable).
+
 ## 1.2.1 - 2026-12-31
 
 - Fixed `Cleanup After` on Windows: the backing file is now removed with background retries (after 1, 5 and 30 seconds) instead of failing once with `PermissionError` while the OS still holds the released mapping open, which previously left the file behind.

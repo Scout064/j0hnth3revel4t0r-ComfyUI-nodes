@@ -1,6 +1,6 @@
 [project]
 name = "j0hnth3revel4t0r-nodes"
-version = "1.2.1"
+version = "1.2.2"
 description = "An expandable collection of ComfyUI utility nodes by j0hnth3revel4t0r."
 authors = [
     { name = "j0hnth3revel4t0r" },

@@ -20,7 +20,7 @@ class RifeDiskBackedInterpolation:
                 "multiplier": ("INT", {"default": 2, "min": 2, "max": 16, "step": 1}),
                 "chunk_size": (
                     "INT",
-                    {"default": 0, "min": 0, "max": 16, "step": 1, "tooltip": "Maximum intermediate frames computed per RIFE inference pass; with disk-backed output, finished frames are flushed to the backing file in blocks of this size. 0 = automatic (one pass per frame pair)."},
+                    {"default": 0, "min": 0, "max": 16, "step": 1, "tooltip": "Maximum intermediate frames computed per RIFE inference pass. With disk-backed output, finished frames are flushed to the backing file in blocks of this size. 0 = automatic (one pass per frame pair)."},
                 ),
                 "diskbacked_offload": (
                     "BOOLEAN",
