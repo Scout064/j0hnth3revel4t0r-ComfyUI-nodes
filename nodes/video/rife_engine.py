@@ -128,6 +128,44 @@ def allocate_output_tensor(
         raise
 
 
+class _ChunkedOutputWriter:
+    """Sequential writer for the interpolated output tensor.
+
+    Without a staging buffer, each produced batch is copied into the output
+    tensor directly. With one, finished frames accumulate in a small RAM
+    buffer and are flushed to the (potentially memory-mapped) output in one
+    copy per chunk, grouping page-faulting writes. Frames must be emitted in
+    final output order and ``flush()`` must be called before the result is
+    read; every emitted batch must fit the staging buffer in one piece.
+    """
+
+    __slots__ = ("result", "stage", "index", "fill")
+
+    def __init__(self, result: torch.Tensor, stage: torch.Tensor | None):
+        self.result = result
+        self.stage = stage
+        self.index = 0
+        self.fill = 0
+
+    def emit(self, batch: torch.Tensor) -> None:
+        """Append one batch of (n, H, W, 3) frames in final output order."""
+        count = batch.shape[0]
+        if self.stage is None:
+            self.result[self.index : self.index + count].copy_(batch)
+        else:
+            if self.fill + count > self.stage.shape[0]:
+                self.flush()
+            self.stage[self.fill : self.fill + count].copy_(batch)
+            self.fill += count
+        self.index += count
+
+    def flush(self) -> None:
+        """Write any staged frames into the output tensor."""
+        if self.fill:
+            self.result[self.index - self.fill : self.index].copy_(self.stage[: self.fill])
+            self.fill = 0
+
+
 def _prepare_rife_model(interp_model: Any):
     """Return ComfyUI model-management objects for an IFNet RIFE model."""
     from comfy import model_management
@@ -156,15 +194,25 @@ def interpolate_frame_stream(
     height: int,
     width: int,
     multiplier: int,
+    chunk_size: int = 0,
     diskbacked_offload: bool,
     offload_path: str | None,
     cleanup_after: bool,
 ) -> torch.Tensor:
-    """Interpolate an iterable of HWC RGB tensors without batching source frames."""
+    """Interpolate an iterable of HWC RGB tensors without batching source frames.
+
+    ``chunk_size`` bounds the intermediate frames computed per inference pass.
+    With disk-backed output it additionally activates a RAM staging buffer of
+    the same size so finished frames are flushed to the mapped file per chunk
+    instead of each pass and source frame being written separately. ``0``
+    keeps the original one-pass-per-frame-pair behavior.
+    """
     if frame_count < 2:
         raise ValueError("RIFE frame streaming requires at least two input frames")
     if not isinstance(multiplier, int) or not 2 <= multiplier <= 16:
         raise ValueError(f"multiplier must be an integer from 2 to 16; got {multiplier!r}")
+    if not isinstance(chunk_size, int) or not 0 <= chunk_size <= 16:
+        raise ValueError(f"chunk_size must be an integer from 0 (auto) to 16; got {chunk_size!r}")
 
     model_management, inference_model = _prepare_rife_model(interp_model)
     device = interp_model.load_device
@@ -201,6 +249,19 @@ def interpolate_frame_stream(
         label="images",
     )
 
+    # A positive chunk size caps the timesteps per inference pass. With
+    # disk-backed output it also activates a RAM staging buffer of the same
+    # size, so finished frames are flushed to the mapped file per chunk
+    # instead of one pass or source frame at a time.
+    timestep_batch = (
+        min(chunk_size, intermediates_per_pair) if chunk_size > 0 else intermediates_per_pair
+    )
+    stage = (
+        torch.empty((chunk_size, height, width, 3), dtype=output_dtype, device=output_device)
+        if chunk_size > 0 and diskbacked_offload
+        else None
+    )
+
     frame_iterator = iter(frames)
     try:
         first_frame = next(frame_iterator)
@@ -218,7 +279,8 @@ def interpolate_frame_stream(
             f"Decoded frame has shape {actual_shape}, expected {(height, width, 3)}"
         )
 
-    result[0].copy_(first_frame.to(device=output_device, dtype=output_dtype))
+    writer = _ChunkedOutputWriter(result, stage)
+    writer.emit(first_frame.to(device=output_device, dtype=output_dtype).unsqueeze(0))
 
     align = getattr(inference_model, "pad_align", 1)
 
@@ -250,8 +312,6 @@ def interpolate_frame_stream(
 
     multi_timestep = getattr(inference_model, "forward_multi_timestep", None)
     feature_cache: dict[str, Any] = {}
-    timestep_batch = intermediates_per_pair
-    output_index = 1
     previous_device_frame = first_device_frame
 
     try:
@@ -280,29 +340,34 @@ def interpolate_frame_stream(
                 feature_cache["next"] = feature_cache["img1"]
 
                 used_multi_timestep = False
+                pair_emitted = 0
                 if multi_timestep is not None:
                     try:
-                        mids = multi_timestep(
-                            frame0,
-                            frame1,
-                            timestep_values,
-                            cache=feature_cache,
-                        )
-                        mids = mids[:, :, :height, :width].movedim(1, -1)
-                        mids = mids.clamp(0.0, 1.0).to(
-                            device=output_device,
-                            dtype=output_dtype,
-                        )
-                        result[output_index : output_index + intermediates_per_pair].copy_(mids)
-                        output_index += intermediates_per_pair
-                        progress.update(intermediates_per_pair)
+                        for chunk_start in range(0, intermediates_per_pair, timestep_batch):
+                            mids = multi_timestep(
+                                frame0,
+                                frame1,
+                                timestep_values[chunk_start : chunk_start + timestep_batch],
+                                cache=feature_cache,
+                            )
+                            mids = mids[:, :, :height, :width].movedim(1, -1)
+                            mids = mids.clamp(0.0, 1.0).to(
+                                device=output_device,
+                                dtype=output_dtype,
+                            )
+                            writer.emit(mids)
+                            pair_emitted += mids.shape[0]
+                            progress.update(mids.shape[0])
                         used_multi_timestep = True
                     except model_management.OOM_EXCEPTION:
+                        # Chunks of a partially completed multi-timestep pass
+                        # have already written some frames of this pair; the
+                        # timestep loop below resumes from pair_emitted.
                         model_management.soft_empty_cache()
                         multi_timestep = None
 
                 if not used_multi_timestep:
-                    step_index = 0
+                    step_index = pair_emitted
                     while step_index < intermediates_per_pair:
                         current_batch = min(timestep_batch, intermediates_per_pair - step_index)
                         try:
@@ -319,8 +384,7 @@ def interpolate_frame_stream(
                                 device=output_device,
                                 dtype=output_dtype,
                             )
-                            result[output_index : output_index + current_batch].copy_(mids)
-                            output_index += current_batch
+                            writer.emit(mids)
                             step_index += current_batch
                             progress.update(current_batch)
                         except model_management.OOM_EXCEPTION:
@@ -329,10 +393,7 @@ def interpolate_frame_stream(
                             timestep_batch = max(1, timestep_batch // 2)
                             model_management.soft_empty_cache()
 
-                result[output_index].copy_(
-                    next_hwc.to(device=output_device, dtype=output_dtype)
-                )
-                output_index += 1
+                writer.emit(next_hwc.to(device=output_device, dtype=output_dtype).unsqueeze(0))
 
         try:
             next(frame_iterator)
@@ -347,16 +408,22 @@ def interpolate_frame_stream(
         close = getattr(frame_iterator, "close", None)
         if callable(close):
             close()
+        # Drop the writer's reference too, so a failed run releases the mapped
+        # output file promptly instead of waiting for frame teardown.
+        writer.result = None
         del result
         raise
 
+    writer.flush()
+
     _LOGGER.info(
-        "RIFE interpolation complete: input=%d output=%d size=%dx%d multiplier=%dx diskbacked=%s",
+        "RIFE interpolation complete: input=%d output=%d size=%dx%d multiplier=%dx chunk_size=%d diskbacked=%s",
         frame_count,
         total_output_frames,
         width,
         height,
         multiplier,
+        chunk_size,
         diskbacked_offload,
     )
     return result
@@ -368,11 +435,15 @@ def interpolate_image_batch(
     images: torch.Tensor,
     bypass: bool,
     multiplier: int,
+    chunk_size: int = 0,
     diskbacked_offload: bool,
     offload_path: str | None,
     cleanup_after: bool,
 ) -> torch.Tensor:
-    """Interpolate an NHWC ComfyUI IMAGE batch using native RIFE IFNet."""
+    """Interpolate an NHWC ComfyUI IMAGE batch using native RIFE IFNet.
+
+    ``chunk_size`` follows the semantics of :func:`interpolate_frame_stream`.
+    """
     if bypass:
         _LOGGER.info("RIFE interpolation bypassed; returning original IMAGE tensor")
         return images
@@ -395,6 +466,7 @@ def interpolate_image_batch(
         height=height,
         width=width,
         multiplier=multiplier,
+        chunk_size=chunk_size,
         diskbacked_offload=diskbacked_offload,
         offload_path=offload_path,
         cleanup_after=cleanup_after,

@@ -2,7 +2,7 @@
 
 **Author:** `j0hnth3revel4t0r`  
 **Pack / Registry ID:** `j0hnth3revel4t0r-nodes`  
-**Version:** `1.1.0`
+**Version:** `1.2.0`
 
 An expandable ComfyUI custom-node pack with utilities for large RIFE frame-interpolation workflows.
 
@@ -16,6 +16,7 @@ Settings:
 
 - **Bypass:** return the original image batch unchanged.
 - **Multiplier:** output frame multiplier from 2× to 16×.
+- **Chunk Size:** maximum intermediate frames computed per RIFE inference pass. With disk-backed output, finished frames are flushed to the backing file in blocks of this size. `0` = automatic (one pass per frame pair); lower values reduce RIFE GPU memory for large multipliers.
 - **Diskbacked Offload:** write the output tensor to a memory-mapped file instead of allocating the complete output in RAM.
 - **Offload Path:** optional directory. Empty uses the operating-system temporary directory.
 - **Cleanup After:** when enabled, the backing file is removed after the final tensor/storage reference is released. When disabled, the file is retained.
@@ -121,6 +122,7 @@ Do not change existing node mapping keys after users have saved workflows using 
 
 - Bypass: `false`
 - Multiplier: `2` initially; increase only when needed
+- Chunk Size: `0` (automatic); lower it if RIFE runs out of GPU memory at high resolutions or multipliers
 - Diskbacked Offload: `true`
 - Offload Path: a fast SSD/NVMe with sufficient free space
 - Cleanup After: `true`

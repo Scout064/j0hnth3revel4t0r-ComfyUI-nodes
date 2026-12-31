@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 - 2026-12-31
+
+- Added a Chunk Size setting to RIFE DiskBacked Interpolation (IMAGE) and RIFE DiskBacked Video Interpolation (VIDEO).
+- A positive chunk size caps the intermediate frames computed per RIFE inference pass, bounding model-device memory for large multipliers.
+- With disk-backed output, finished frames (originals included) are staged in a small RAM buffer of the chunk size and flushed to the mapped file per chunk, grouping page-faulting writes instead of writing each pass and source frame separately.
+- Chunk size 0 (default) keeps the previous behavior: one inference pass per frame pair, reduced reactively on GPU OOM.
+- A multi-timestep pass that runs out of GPU memory mid-pair now resumes from the frames it already produced instead of restarting the pair.
+- Added unit tests for chunked writing and end-to-end chunked interpolation against a mocked ComfyUI model stack.
+
 ## 1.1.0 - 2026-12-31
 
 - Added RIFE DiskBacked Interpolation for native ComfyUI IMAGE batches.

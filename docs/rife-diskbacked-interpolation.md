@@ -12,6 +12,7 @@ The file mapping is exposed as an ordinary PyTorch tensor, so the node's output 
 |---|---|
 | Bypass | Returns the input unchanged without loading or running RIFE. |
 | Multiplier | Number of output frames per input interval; supports 2× through 16×. |
+| Chunk Size | Maximum intermediate frames computed per RIFE inference pass. With disk-backed output, finished frames (originals included) are staged in a small RAM buffer of this size and flushed to the backing file per chunk. `0` = automatic: one pass per frame pair. |
 | Diskbacked Offload | Uses a disk-backed mapped tensor for the full interpolated output. Disabled uses normal tensor allocation. |
 | Offload Path | Optional directory for mapped files. Empty uses `tempfile.gettempdir()`. |
 | Cleanup After | Deletes the mapped file when the last tensor/storage reference is released. Disabled keeps the file. |
@@ -30,9 +31,10 @@ For example, 362 input frames at 3072 × 3840 with a 2× multiplier produce 723 
 
 1. ComfyUI's `INTERP_MODEL` patcher is loaded through the native model-management API.
 2. The node reads one source frame pair at a time.
-3. RIFE computes intermediate timesteps. If the timestep batch runs out of GPU memory, the batch is reduced and retried, following the strategy used by ComfyUI's native interpolator.
-4. Original and interpolated frames are written sequentially into the output tensor.
-5. The regular IMAGE tensor or VIDEO component is returned.
+3. RIFE computes intermediate timesteps. If the timestep batch runs out of GPU memory, the batch is reduced and retried, following the strategy used by ComfyUI's native interpolator. A multi-timestep pass that runs out of memory mid-pair resumes from the frames it already produced.
+4. A positive Chunk Size caps the intermediate frames per inference pass, bounding model-device memory for large multipliers. With disk-backed output it also activates a RAM staging buffer of the same size: finished frames (originals included) are flushed to the mapped file per chunk, grouping page-faulting writes instead of writing each pass and source frame separately.
+5. Original and interpolated frames are written sequentially into the output tensor.
+6. The regular IMAGE tensor or VIDEO component is returned.
 
 The node does not attempt to hold the full generated output on the GPU. The RIFE model and current frame-pair activations still require GPU memory.
 

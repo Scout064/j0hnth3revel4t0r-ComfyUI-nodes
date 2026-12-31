@@ -10,7 +10,7 @@ Author: j0hnth3revel4t0r
 from .nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
 
 __author__ = "j0hnth3revel4t0r"
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 async def comfy_entrypoint():
