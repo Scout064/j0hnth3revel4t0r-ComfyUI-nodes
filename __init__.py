@@ -10,9 +10,18 @@ Author: j0hnth3revel4t0r
 from .nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
 
 __author__ = "j0hnth3revel4t0r"
-__version__ = "1.0.2"
+__version__ = "1.1.0"
+
+
+async def comfy_entrypoint():
+    """Register the V3 VIDEO node alongside the legacy IMAGE node mappings."""
+    from .nodes.video.rife_video import RifeDiskBackedVideoExtension
+
+    return RifeDiskBackedVideoExtension()
+
 
 __all__ = [
     "NODE_CLASS_MAPPINGS",
     "NODE_DISPLAY_NAME_MAPPINGS",
+    "comfy_entrypoint",
 ]

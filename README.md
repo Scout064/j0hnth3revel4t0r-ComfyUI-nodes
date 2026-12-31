@@ -2,30 +2,50 @@
 
 **Author:** `j0hnth3revel4t0r`  
 **Pack / Registry ID:** `j0hnth3revel4t0r-nodes`  
-**Version:** `1.0.2`
+**Version:** `1.1.0`
 
-An expandable ComfyUI custom-node pack. This repository is intended to hold multiple related utility nodes under one stable installation, rather than creating a separate custom-node repository for every node.
+An expandable ComfyUI custom-node pack with utilities for large RIFE frame-interpolation workflows.
 
 ## Included nodes
 
+### RIFE DiskBacked Interpolation (IMAGE)
+
+Interpolates a ComfyUI `IMAGE` batch using the built-in **Load Frame Interpolation Model** node and a RIFE `INTERP_MODEL` checkpoint.
+
+Settings:
+
+- **Bypass:** return the original image batch unchanged.
+- **Multiplier:** output frame multiplier from 2× to 16×.
+- **Diskbacked Offload:** write the output tensor to a memory-mapped file instead of allocating the complete output in RAM.
+- **Offload Path:** optional directory. Empty uses the operating-system temporary directory.
+- **Cleanup After:** when enabled, the backing file is removed after the final tensor/storage reference is released. When disabled, the file is retained.
+
+The node keeps only the adjacent source frames and the current RIFE inference data on the model device. The output is a regular ComfyUI `IMAGE` tensor backed by a file when offloading is enabled.
+
+### RIFE DiskBacked Video Interpolation (VIDEO)
+
+A native ComfyUI V3 `VIDEO` node with the same settings. Connect a `VIDEO` input and the built-in RIFE `INTERP_MODEL`.
+
+For file-backed videos, the node decodes frames incrementally with PyAV instead of first calling `get_components()` and materializing the full original image sequence. It preserves the input audio, metadata, color-space/bit-depth settings and frame-rate information; the output frame rate is multiplied by the selected factor. The RIFE output frames are disk-backed when enabled.
+
+ComfyUI component-created videos and alpha-bearing videos use ComfyUI's component API fallback. That fallback preserves alpha (interpolated linearly) but materializes the source `IMAGE` components in memory before interpolation. RIFE itself operates on RGB frames.
+
+**Important:** this is output offloading, not a guarantee that every part of a video workflow is disk-backed. The decoder and RIFE inference process one frame pair at a time for file-backed video, but downstream nodes may copy or materialize the output tensor in RAM. Audio is held as an audio waveform tensor in memory.
+
+### RIFE checkpoint compatibility
+
+Use ComfyUI's built-in **Load Frame Interpolation Model** node and select a RIFE/IFNet checkpoint from `models/frame_interpolation`.
+
+The node requires the RIFE IFNet model implementation. The built-in loader also supports FILM models, but FILM is not supported by this node. Use an actual RIFE model such as a compatible RIFE v4.x checkpoint.
+
 ### Cleanup RIFE Temp Tensors
 
-Deletes regular files matching `comfy-rife-*.tensor` in the operating system's temporary directory:
+Deletes regular files matching `comfy-rife-*.tensor` in the OS temporary directory:
 
-- **Windows:** `%LOCALAPPDATA%\Temp`
-- **macOS / Linux:** `/tmp` (or `$TMPDIR` if set)
+- **Windows:** the user's system temporary directory.
+- **macOS / Linux:** the system temporary directory (or `$TMPDIR`).
 
-The node:
-
-- Only checks the OS temporary directory (not subdirectories).
-- Only removes files matching `comfy-rife-*.tensor`.
-- Does not follow or delete symbolic links.
-- Passes the input `IMAGE` batch through unchanged.
-- Uses `IS_CHANGED` to force cleanup to execute on each workflow run, including when upstream image outputs are cached.
-
-Place it after the RIFE interpolation node and before the next consumer (for example Video Combine or Save Image).
-
-Supported on Windows, macOS and Linux since version 1.0.2. Earlier versions resolved the Windows Temp directory directly and were Windows-only.
+The node does not recurse into subdirectories or follow symbolic links. It passes the input `IMAGE` batch through unchanged and forces itself to execute on each workflow run. This utility is intended for stale files left behind by interrupted runs; normal `Cleanup After` removes the mapped file when its output storage is released.
 
 ## Installation
 
@@ -35,7 +55,14 @@ Supported on Windows, macOS and Linux since version 1.0.2. Earlier versions reso
 2. Run `git clone https://github.com/Scout064/j0hnth3revel4t0r-ComfyUI-nodes.git`.
 3. Confirm the resulting path is `ComfyUI/custom_nodes/j0hnth3revel4t0r-ComfyUI-nodes/`.
 4. Restart ComfyUI.
-5. Find **Cleanup RIFE Temp Tensors** under `utils/cleanup`.
+5. Find **RIFE DiskBacked Interpolation** and **RIFE DiskBacked Video Interpolation** under `video/Frame Interpolation`, and **Cleanup RIFE Temp Tensors** under `utils/cleanup`.
+
+### Install from a release ZIP
+
+1. Stop ComfyUI.
+2. Extract the `j0hnth3revel4t0r-ComfyUI-nodes` folder from the ZIP into `ComfyUI/custom_nodes/`.
+3. If the pack is already installed, merge/overwrite the package files in the existing folder. Keep its `.git` and ComfyUI-Manager tracking metadata; do not delete the existing installation folder first.
+4. Restart ComfyUI.
 
 ### ComfyUI-Manager
 
@@ -56,12 +83,19 @@ j0hnth3revel4t0r-ComfyUI-nodes/
 │   ├── cleanup/
 │   │   ├── __init__.py
 │   │   └── rife_temp_tensors.py
-│   ├── image/                  # future image nodes
-│   ├── video/                  # future video nodes
+│   ├── image/
+│   │   ├── __init__.py
+│   │   └── rife_diskbacked.py
+│   ├── video/
+│   │   ├── __init__.py
+│   │   ├── rife_engine.py      # shared disk-backed RIFE engine
+│   │   └── rife_video.py       # V3 VIDEO node (via comfy_entrypoint)
 │   └── utilities/              # future general utility nodes
 ├── docs/
 └── templates/
 ```
+
+Existing node mapping keys are preserved so saved workflows using earlier nodes continue to resolve.
 
 For each new node:
 
@@ -73,9 +107,40 @@ For each new node:
 
 Do not change existing node mapping keys after users have saved workflows using them. Add new nodes with new keys instead.
 
+## Workflow examples
+
+**IMAGE:**
+
+`Load Frame Interpolation Model (RIFE) → RIFE DiskBacked Interpolation → downstream IMAGE node`
+
+**VIDEO:**
+
+`Load Video → RIFE DiskBacked Video Interpolation → Save Video`
+
+**Typical settings for large jobs:**
+
+- Bypass: `false`
+- Multiplier: `2` initially; increase only when needed
+- Diskbacked Offload: `true`
+- Offload Path: a fast SSD/NVMe with sufficient free space
+- Cleanup After: `true`
+
+The output file is temporary while its tensor is in use. Do not manually move or delete it during execution. For persistent inspection, set `Cleanup After` to `false` and remove retained files yourself after the workflow is finished.
+
+## Known limitations
+
+- Requires a current ComfyUI installation with the V3 `VIDEO` API and its PyAV-backed video implementation for the VIDEO node.
+- Requires a RIFE IFNet model; FILM checkpoints are rejected with an actionable error.
+- The file-backed video path relies on ComfyUI's current private frame-orientation helper to match its video decode behavior. ComfyUI internal changes may require an update to this node.
+- Videos whose frame-count metadata is inaccurate (particularly some variable-frame-rate or damaged files) may fail the exact frame-count validation rather than silently returning a truncated output.
+- The output is disk-backed, but downstream nodes can still allocate RAM copies. The component/alpha fallback also materializes the input image tensor.
+- If a process is terminated abruptly, cleanup cannot run. `Cleanup RIFE Temp Tensors` removes stale default-temp files; retained/custom-path files can be removed manually.
+
+See `docs/rife-diskbacked-interpolation.md` for output sizing, storage lifetime and safety notes.
+
 ## Dependencies
 
-No additional Python packages are required.
+No additional pip packages are declared. ComfyUI supplies PyTorch, PyAV, NumPy and the native video API.
 
 ## Comfy Registry publishing
 

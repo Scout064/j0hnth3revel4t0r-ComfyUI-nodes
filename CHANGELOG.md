@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 - 2026-12-31
+
+- Added RIFE DiskBacked Interpolation for native ComfyUI IMAGE batches.
+- Added RIFE DiskBacked Video Interpolation as a native ComfyUI V3 VIDEO node.
+- Added memory-mapped PyTorch output allocation with unique per-execution files, optional target directory, free-space validation and storage-lifetime cleanup.
+- Reused ComfyUI's native RIFE IFNet model-patcher interface and OOM-aware timestep batching.
+- Added incremental PyAV decoding for file-backed VIDEO inputs, carrying source audio and video metadata through the returned VIDEO object.
+- Added component-video and alpha-video fallback; alpha planes are linearly interpolated.
+- Kept the existing Cleanup RIFE Temp Tensors node and its mapping unchanged.
+- Added documentation for workflows, output sizing, storage lifetime and known limitations.
+
 ## 1.0.2 - 2026-12-27
 
 - Fixed the Comfy Registry security-scan finding in Cleanup RIFE Temp Tensors: the `LOCALAPPDATA` environment-variable read — classified as `python_environment_manipulation` (a false positive; the value was only used to locate the Windows Temp directory) — is replaced with `tempfile.gettempdir()`.

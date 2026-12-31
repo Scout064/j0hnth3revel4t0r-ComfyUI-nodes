@@ -8,13 +8,16 @@ When adding a node:
 """
 
 from .cleanup import CleanupRifeTempTensors
+from .image import RifeDiskBackedInterpolation
 
 NODE_CLASS_MAPPINGS = {
     "CleanupRifeTempTensors": CleanupRifeTempTensors,
+    "RifeDiskBackedInterpolation": RifeDiskBackedInterpolation,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "CleanupRifeTempTensors": "Cleanup RIFE Temp Tensors",
+    "RifeDiskBackedInterpolation": "RIFE DiskBacked Interpolation",
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
